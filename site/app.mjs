@@ -146,8 +146,8 @@ function trends(list) {
 function settings() {
   return `<section class="intro"><h1>Impostazioni</h1></section>
     <section class="card settings-card"><h2>Profili</h2><p>Ogni bebè ha il proprio diario.</p>${button('Gestisci profili', 'profiles')}</section>
-    <section class="card settings-card"><h2>Dati e backup</h2><p>I dati sono salvati in questo browser. Usa un backup JSON per conservarli o spostarli su un altro dispositivo.</p><div class="settings-actions">
-    ${button(icon('download', 18) + 'Backup JSON', 'export', 'data-format="json"')}${button(icon('download', 18) + 'Esporta CSV', 'export', 'data-format="csv"')}${button(icon('upload', 18) + 'Importa backup', 'import')}</div></section>
+    <section class="card settings-card"><h2>Dati e backup</h2><p>Il diario si salva automaticamente in questo browser. Salva una copia in File o nel tuo spazio cloud per conservarla o trasferirla.</p><div class="settings-actions">
+    ${button(icon('download', 18) + 'Salva copia', 'backup', '', 'primary')}${button(icon('upload', 18) + 'Importa backup', 'import')}${button(icon('download', 18) + 'Esporta CSV', 'export')}</div></section>
     <section class="card settings-card"><h2>Installa Ninna</h2><p>Su iPhone, apri il menu Condividi di Safari e scegli «Aggiungi alla schermata Home». Su Android, apri il menu del browser e scegli «Installa app» o «Aggiungi a schermata Home».</p></section>
     <a class="source" href="https://github.com/mikmark95/napper">Codice sorgente su GitHub ${icon('right', 15)}</a>`;
 }
@@ -205,7 +205,7 @@ function profiles() {
     <form id="profile-form" data-profile="${data.active}"><label>Nome del bebè<input name="name" maxlength="40" required value="${escape(profile().name)}"></label><div class="form-actions"><button class="primary" type="submit" name="mode" value="rename">Rinomina</button><button class="secondary" type="submit" name="mode" value="add">Crea profilo</button></div></form>`);
 }
 
-function download(format) {
+function exportCsv() {
   const csv = value => {
     const raw = String(value ?? '');
     const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(raw) ? "'" + raw : raw;
@@ -214,13 +214,36 @@ function download(format) {
   const names = new Map(data.profiles.map(p => [p.id, p.name]));
   const csvRows = [['Profilo', 'Attività', 'Tipo', 'Inizio', 'Fine', 'ml', 'Note'],
     ...data.events.toSorted((a, b) => b.start - a.start).map(e => [names.get(e.profile), labels[e.type], options[e.type][e.detail], new Date(e.start).toISOString(), e.end === null ? '' : new Date(e.end).toISOString(), e.amount, e.note])];
-  const body = format === 'json' ? JSON.stringify(data, null, 2) : '\uFEFF' + csvRows.map(row => row.map(csv).join(';')).join('\r\n');
-  const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/csv;charset=utf-8' }));
+  const body = '\uFEFF' + csvRows.map(row => row.map(csv).join(';')).join('\r\n');
+  download(new File([body], 'ninna-' + dateKey() + '.csv', { type: 'text/csv;charset=utf-8' }));
+}
+
+function download(file) {
+  const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'ninna-' + dateKey() + '.' + format;
+  link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function saveBackup() {
+  const body = JSON.stringify(data, null, 2);
+  const name = 'ninna-' + dateKey();
+  const json = new File([body], name + '.json', { type: 'application/json' });
+  if (navigator.share && navigator.canShare) {
+    const text = new File([body], name + '.txt', { type: 'text/plain' });
+    const file = [json, text].find(candidate => navigator.canShare({ files: [candidate] }));
+    if (file) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+  }
+  download(json);
 }
 
 document.querySelector('#brand-icon').innerHTML = icon('moon', 21);
@@ -243,7 +266,7 @@ window.addEventListener('storage', event => {
 document.addEventListener('click', event => {
   const trigger = event.target.closest('[data-action]');
   if (!trigger) return;
-  const { action, type, id, step, range: period, format } = trigger.dataset;
+  const { action, type, id, step, range: period } = trigger.dataset;
   const entry = data.events.find(e => e.id === id);
   const keepFocus = () => main.querySelector(`[data-action="${action}"][aria-pressed="true"]`)?.focus();
   switch (action) {
@@ -273,7 +296,11 @@ document.addEventListener('click', event => {
       break;
     case 'export':
       if (storageError) notify('I dati salvati non sono accessibili.');
-      else download(format);
+      else exportCsv();
+      break;
+    case 'backup':
+      if (storageError) notify('I dati salvati non sono accessibili.');
+      else void saveBackup();
       break;
     case 'import': input.click(); break;
   }
@@ -298,7 +325,7 @@ input.addEventListener('change', async () => {
     if (confirm('Sostituire tutti i profili e le attività con quelli del backup?') &&
         commit(next => Object.assign(next, backup), true)) notify('Backup ripristinato.');
   } catch {
-    notify('Impossibile importare il file. Seleziona un backup JSON esportato da Ninna.');
+    notify('Impossibile importare il file. Seleziona una copia esportata da Ninna.');
   }
 });
 
