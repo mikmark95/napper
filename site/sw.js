@@ -5,7 +5,7 @@ const assets = ['./', './index.html', './styles.css', './app.mjs', './model.mjs'
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName)
-    .then(cache => cache.addAll(assets))
+    .then(cache => cache.addAll(assets.map(asset => new Request(asset, { cache: 'reload' }))))
     .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
