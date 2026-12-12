@@ -4,7 +4,9 @@ const assets = ['./', './index.html', './styles.css', './app.mjs', './model.mjs'
   './vendor/timepicker-ui/index.mjs', './vendor/timepicker-ui/main.css', './manifest.webmanifest', './icons/app-192.png', './icons/app-512.png'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
+  event.waitUntil(caches.open(cacheName)
+    .then(cache => cache.addAll(assets))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
