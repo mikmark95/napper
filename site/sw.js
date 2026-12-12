@@ -1,7 +1,7 @@
 const prefix = 'ninna-shell-' + self.registration.scope + '-';
 const cacheName = prefix + 'DEV';
-const assets = ['./', './index.html', './styles.css', './app.mjs', './model.mjs', './icons.mjs', './folder.mjs',
-  './manifest.webmanifest', './icons/app-192.png', './icons/app-512.png'];
+const assets = ['./', './index.html', './styles.css', './app.mjs', './model.mjs', './icons.mjs', './folder.mjs', './clock.mjs',
+  './vendor/timepicker-ui/index.mjs', './vendor/timepicker-ui/main.css', './manifest.webmanifest', './icons/app-192.png', './icons/app-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));

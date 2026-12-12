@@ -39,3 +39,5 @@ L’indirizzo locale è [localhost:8000](http://localhost:8000). Il workflow Git
 - [Baby Tracker di Nighp](https://play.google.com/store/apps/details?id=com.nighp.babytracker_android) per il timer di allattamento e l’ultimo lato utilizzato.
 
 Licenza MIT. Vedi [LICENSE](LICENSE).
+
+Il quadrante utilizza [Timepicker UI](https://timepicker-ui.vercel.app/) 4.7.0. Il modulo, il CSS e la licenza MIT della distribuzione npm sono inclusi in `site/vendor/timepicker-ui/`.

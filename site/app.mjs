@@ -1,5 +1,6 @@
 import { options, labels, version, dateKey, shiftDay, localInput, validate, isNursing, isRunning, byDay, sleepMinutes, predict } from './model.mjs';
 import { icon } from './icons.mjs';
+import { bindClockFields, clockField, readClockDateTime } from './clock.mjs';
 import { backupTime, folderPreference, newestBackup, supportsFolder, writeBackup } from './folder.mjs';
 
 const key = 'ninna.diary.v1';
@@ -11,6 +12,11 @@ const profileButton = document.querySelector('#profile-button');
 const input = document.querySelector('#import-file');
 const views = { oggi: ['Oggi', 'today'], storico: ['Storico', 'history'], tendenze: ['Tendenze', 'chart'], impostazioni: ['Impostazioni', 'settings'] };
 const symbols = { sleep: 'moon', feed: 'feed', diaper: 'diaper' };
+const choiceIcons = { nap: 'sun', night: 'moon', left: 'left', right: 'right', milk: 'feed', formula: 'feed',
+  solid: 'solid', wet: 'drop', dirty: 'diaper', mixed: 'mixed', dry: 'check' };
+const choiceLabels = { milk: 'Latte materno', formula: 'Formula' };
+const savedMessages = { sleep: 'Sonno registrato.', feed: 'Pasto registrato.', diaper: 'Cambio registrato.' };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const time = new Intl.DateTimeFormat('it', { hour: '2-digit', minute: '2-digit' });
 const longDate = new Intl.DateTimeFormat('it', { weekday: 'long', day: 'numeric', month: 'long' });
 const shortDate = new Intl.DateTimeFormat('it', { day: 'numeric', month: 'short' });
@@ -40,6 +46,8 @@ let filter = 'all';
 let range = 7;
 let notice;
 let opener;
+let disposeClockFields;
+let viewTransition;
 const profile = () => data.profiles.find(p => p.id === data.active);
 const events = () => data.events.filter(e => e.profile === data.active).sort((a, b) => b.start - a.start);
 const route = () => Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : 'oggi';
@@ -47,8 +55,12 @@ const route = () => Object.hasOwn(views, location.hash.slice(1)) ? location.hash
 function notify(message) {
   clearTimeout(notice);
   toast.textContent = message;
-  toast.hidden = false;
-  notice = setTimeout(() => { toast.hidden = true; }, 5000);
+  if (!reduceMotion.matches) {
+    toast.getAnimations().forEach(animation => animation.cancel());
+    toast.animate([{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
+      { duration: 210, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+  notice = setTimeout(() => { toast.textContent = ''; }, 5000);
 }
 
 function commit(update, recover = false, restoredAt = null) {
@@ -78,7 +90,13 @@ function button(label, action, attrs = '', classes = 'secondary') {
 }
 
 function summary(type, value, caption) {
-  return `<article class="summary"><span class="tile-icon ${type}">${icon(symbols[type], 19)}</span><span class="summary-label">${caption}</span><strong>${value}</strong></article>`;
+  return `<article class="summary"><span class="tile-icon ${type}">${icon(symbols[type], 19)}</span><span class="summary-label">${caption}</span><strong ${type === 'sleep' ? 'data-sleep-total' : ''}>${value}</strong></article>`;
+}
+
+function timer(start) {
+  const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return parts.map(part => String(part).padStart(2, '0')).join(':');
 }
 
 function rows(list, empty) {
@@ -95,22 +113,25 @@ function today(list) {
   const key = dateKey();
   const daily = byDay(list, key);
   const wake = list.filter(e => e.type === 'sleep' && e.end !== null).reduce((latest, e) => !latest || e.end > latest.end ? e : latest, null);
-  const nursing = list.find(e => e.type === 'feed' && isNursing(e.detail));
   const activeSleep = list.find(e => e.type === 'sleep' && isRunning(e));
   const estimate = predict(list, 'sleep');
   const current = activeSleep ? 'Sonno in corso' : 'Prossimo sonno';
-  const heading = activeSleep ? elapsed(activeSleep.start) : estimate ? time.format(estimate.at) : 'In attesa di dati';
+  const heading = activeSleep ? timer(activeSleep.start) : estimate ? time.format(estimate.at) : 'In attesa di dati';
   const description = activeSleep ? 'Addormentato alle ' + time.format(activeSleep.start) :
     estimate ? 'Stima da ' + estimate.samples + ' intervalli recenti' : 'Registra alcuni sonni per vedere una stima.';
   return `<section class="intro"><p class="date-label">${longDate.format(date(key))}</p><h1>Oggi</h1></section>
-    <section class="hero"><div class="hero-copy"><span>${icon(activeSleep ? 'moon' : 'spark', 17)} ${current}</span><h2>${heading}</h2><p>${description}</p>${!activeSleep && wake ? `<small>Ultima sveglia alle ${time.format(wake.end)}</small>` : ''}</div>
-    <div class="sky" aria-hidden="true"><div class="orbit"></div><div class="crescent"></div><i class="star one">✦</i><i class="star two">✦</i><i class="star three">·</i></div></section>
-    <section class="block"><h2>Registra</h2><div class="quick-grid">${Object.entries({ sleep: 'Sonno', feed: 'Pasto', diaper: 'Pannolino' }).map(([type, label]) => {
+    <section class="block capture"><h2>Registra</h2><div class="quick-grid">${Object.entries(labels).map(([type, label]) => {
       const active = list.find(e => e.type === type && isRunning(e));
       const last = list.find(e => e.type === type);
-      const detail = active ? 'In corso · ' + elapsed(active.start) : last ? 'Ultimo ' + time.format(last.end ?? last.start) : 'Aggiungi';
-      return button(`<span class="tile-icon ${type}">${icon(symbols[type])}</span><strong>${active ? type === 'sleep' ? 'Risveglio' : 'Fine poppata' : label}</strong><small>${detail}</small>`, active ? 'stop' : 'new', active ? `data-id="${active.id}"` : `data-type="${type}"`, 'quick');
-    }).join('')}</div>${nursing ? `<p class="hint">Ultimo lato di allattamento · ${options.feed[nursing.detail].replace('Seno ', '')}</p>` : ''}</section>
+      const detail = active ? timer(active.start) : last ? 'Ultimo: ' + time.format(last.end ?? last.start) : 'Aggiungi';
+      return `<div class="quick-card activity-${type} ${active ? 'is-running' : ''}">${button(
+        `<span class="quick-top"><span class="tile-icon ${type}">${icon(symbols[type])}</span><span class="quick-mark">${icon(active ? 'stop' : 'plus', 16)}</span></span>
+        <strong>${active ? type === 'sleep' ? 'Risveglio' : 'Fine poppata' : label}</strong><small ${active ? `data-timer="${active.start}"` : ''}>${detail}</small>`,
+        active ? 'stop' : 'new', `data-type="${type}" ${active ? `data-id="${active.id}"` : ''}`, 'quick')}
+        ${active && type === 'feed' ? button('Altro pasto', 'new', 'data-type="feed"', 'quick-extra') : ''}</div>`;
+    }).join('')}</div></section>
+    <section class="hero"><div class="hero-copy"><span>${icon(activeSleep ? 'moon' : 'spark', 17)} ${current}</span><h2 ${activeSleep ? `data-timer="${activeSleep.start}"` : ''}>${heading}</h2><p>${description}</p>${!activeSleep && wake ? `<small>Ultima sveglia alle ${time.format(wake.end)}</small>` : ''}</div>
+    <div class="sky" aria-hidden="true"><div class="orbit"></div><div class="crescent"></div><i class="star one">✦</i><i class="star two">✦</i><i class="star three">·</i></div></section>
     <section class="block"><h2>Riepilogo di oggi</h2><div class="summary-grid">${summary('sleep', duration(sleepMinutes(list, key)), 'Sonno')}${summary('feed', daily.filter(e => e.type === 'feed').length, 'Pasti')}${summary('diaper', daily.filter(e => e.type === 'diaper').length, 'Cambi')}</div></section>
     <section class="block"><div class="section-head"><h2>Ultime attività</h2><a href="#storico">Vedi storico ${icon('right', 15)}</a></div>${rows(daily.slice(0, 5), 'Le attività di oggi appariranno qui.')}</section>`;
 }
@@ -172,44 +193,94 @@ function render() {
     `<a href="#${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(glyph, 21)}<span>${name}</span></a>`).join('');
   const warning = storageError ? '<p class="warning" role="alert">Il diario salvato non è accessibile. Puoi provare a ripristinare un backup dalle Impostazioni.</p>' : '';
   main.innerHTML = warning + ({ oggi: today, storico: history, tendenze: trends, impostazioni: settings })[view](list);
+  main.querySelector('h1')?.setAttribute('tabindex', '-1');
 }
 
-function show(title, content) {
+function show(title, content, type) {
   if (!dialog.open) opener = document.activeElement;
-  dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${button(icon('close'), 'close', 'aria-label="Chiudi"', 'icon-button')}</div>${content}`;
+  disposeClockFields?.();
+  disposeClockFields = undefined;
+  dialog.className = type ? `event-dialog activity-${type}` : '';
+  dialog.innerHTML = `<div class="dialog-frame"><div class="dialog-head">
+    ${type ? `<span class="tile-icon ${type}">${icon(symbols[type], 24)}</span>` : ''}
+    <h2 id="dialog-title" tabindex="-1">${title}</h2>${button(icon('close'), 'close', 'aria-label="Chiudi"', 'icon-button')}
+    </div>${content}</div>`;
   if (!dialog.open) dialog.showModal();
-  (dialog.querySelector('select, input:not([type="hidden"])') ?? dialog.querySelector('button'))?.focus();
+  dialog.querySelector('#dialog-title').focus({ preventScroll: true });
 }
 
 function editor(type, existing) {
   const historical = route() === 'storico' && day !== dateKey();
   const start = existing ? localInput(existing.start) : historical ? day + 'T' + localInput().slice(11) : localInput();
   const title = existing ? 'Modifica ' + labels[type].toLowerCase() : 'Registra ' + labels[type].toLowerCase();
-  const detail = existing?.detail ?? Object.keys(options[type])[0];
-  const choices = Object.entries(options[type]).map(([id, name]) => `<option value="${id}" ${id === detail ? 'selected' : ''}>${name}</option>`).join('');
-  show(title, `<form id="event-form" data-type="${type}" data-id="${existing?.id ?? ''}" data-profile="${data.active}">
-    <label>Tipo<select name="detail">${choices}</select></label>
-    <label>${type === 'sleep' ? 'Ora di addormentamento' : 'Data e ora'}<input type="datetime-local" name="start" value="${start}" required></label>
-    <label data-end>Ora di fine<input type="datetime-local" name="end" value="${existing?.end != null ? localInput(existing.end) : ''}"></label>
-    <label data-amount>Quantità in ml<input name="amount" type="number" inputmode="numeric" min="1" max="2000" value="${existing?.amount ?? ''}"></label>
-    <label>Note<textarea name="note" rows="2" maxlength="500" placeholder="Facoltative">${escape(existing?.note ?? '')}</textarea></label>
+  const detail = existing?.detail ?? (type === 'diaper' ? '' : Object.keys(options[type])[0]);
+  const lastNursing = type === 'feed' ? events().find(e => isNursing(e.detail)) : null;
+  const choices = Object.entries(options[type]).map(([id, name]) =>
+    `<label class="choice"><input type="radio" name="detail" value="${id}" ${id === detail ? 'checked' : ''} required>
+      <span class="choice-card">${icon(choiceIcons[id], 21)}<span class="choice-check">${icon('check', 16)}</span><span>${choiceLabels[id] ?? name}</span>
+      ${lastNursing?.detail === id ? '<small>Ultimo lato</small>' : ''}</span></label>`).join('');
+  show(title, `<form id="event-form" data-type="${type}" data-id="${existing?.id ?? ''}" data-profile="${data.active}" data-historical="${historical}">
+    <fieldset><legend>${{ sleep: 'Tipo di sonno', feed: 'Tipo di pasto', diaper: 'Com’era il pannolino?' }[type]}</legend>
+      <div class="choice-grid">${choices}</div></fieldset>
+    ${existing ? '<input type="hidden" name="mode" value="past">' : `<fieldset class="mode-group">
+      <legend>Quando?</legend><div class="segments">
+        <label><input type="radio" name="mode" value="now" ${historical ? '' : 'checked'}><span>${icon('play', 16)} <span data-now-label></span></span></label>
+        <label><input type="radio" name="mode" value="past" ${historical ? 'checked' : ''}><span>${icon('clock', 16)} <span data-past-label></span></span></label>
+      </div></fieldset>`}
+    <div class="event-fields" data-times>
+      ${clockField('start', 'Data e ora', start)}
+      ${clockField('end', 'Fine', existing?.end != null ? localInput(existing.end) : '')}
+    </div>
+    <div class="event-fields" data-amount>
+      <label><span>Quantità in ml <span class="optional">Facoltativa</span></span><input name="amount" type="number" inputmode="numeric" min="1" max="2000" value="${existing?.amount ?? ''}" placeholder="ml"></label>
+      <div class="amount-presets" aria-label="Quantità rapide">${[30, 60, 90, 120, 150, 180].map(ml =>
+        button(ml + ' ml', 'amount', `data-ml="${ml}" aria-pressed="false"`, 'pill')).join('')}</div>
+    </div>
+    <details class="event-notes" ${existing?.note ? 'open' : ''}><summary>${icon('note', 18)} Note <span class="optional">Facoltative</span>${icon('down', 16)}</summary>
+      <label class="sr-only" for="event-note">Note</label><textarea id="event-note" name="note" rows="2" maxlength="500" placeholder="Aggiungi una nota">${escape(existing?.note ?? '')}</textarea></details>
     <p class="form-error" role="alert" hidden></p>
-    <div class="form-actions"><button class="primary" type="submit">Salva</button>${existing ? button('Elimina', 'delete', `data-id="${existing.id}"`, 'danger') : ''}</div>
-    </form>`);
+    <div class="form-actions event-actions"><button class="primary" type="submit"><span data-submit-icon></span><span data-submit-label></span></button>
+      ${existing ? button('Elimina', 'delete', `data-id="${existing.id}"`, 'danger') : ''}</div>
+    </form>`, type);
+  disposeClockFields = bindClockFields(dialog.querySelector('#event-form'));
   syncEditor();
 }
 
 function syncEditor() {
-  const form = document.querySelector('#event-form');
-  const type = form.dataset.type;
-  const detail = form.elements.detail.value;
-  const timed = type === 'sleep' || isNursing(detail);
-  const amount = ['milk', 'formula'].includes(detail);
-  form.querySelector('[data-end]').hidden = !timed;
-  form.elements.end.disabled = !timed;
-  form.querySelector('[data-amount]').hidden = !amount;
-  form.elements.amount.disabled = !amount;
-  form.querySelector('[type=submit]').textContent = timed && !form.elements.end.value && !form.dataset.id ? 'Avvia timer' : 'Salva';
+  const form = dialog.querySelector('#event-form');
+  const { type, id } = form.dataset;
+  const historical = form.dataset.historical === 'true';
+  const { detail, mode, startTime, endTime, amount } = form.elements;
+  const start = form.querySelector('[data-clock-field="start"]');
+  const end = form.querySelector('[data-clock-field="end"]');
+  const timed = type === 'sleep' || isNursing(detail.value);
+  const bottle = ['milk', 'formula'].includes(detail.value);
+  const modeGroup = form.querySelector('.mode-group');
+  if (modeGroup) {
+    modeGroup.hidden = historical && !timed;
+    if (modeGroup.hidden) mode.value = 'past';
+  }
+  const past = mode.value === 'past';
+  const starting = !id && timed && !past;
+  form.querySelector('[data-times]').hidden = start.disabled = !past && !historical;
+  end.hidden = end.disabled = !timed || !past;
+  if (form.querySelector('[data-clock-field][disabled] .clock-toggle[aria-expanded="true"]')) disposeClockFields?.();
+  startTime.required = !start.disabled;
+  endTime.required = !id && !end.disabled;
+  form.querySelector('[data-amount]').hidden = amount.disabled = !bottle;
+  start.querySelector('[data-clock-title]').textContent = timed ? 'Inizio' : 'Data e ora';
+  const nowLabel = form.querySelector('[data-now-label]');
+  if (nowLabel) {
+    nowLabel.textContent = historical ? 'In corso' : timed ? 'Avvia ora' : 'Adesso';
+    form.querySelector('[data-past-label]').textContent = timed ? 'Già concluso' : 'Scegli orario';
+  }
+  form.querySelector('[data-submit-icon]').innerHTML = icon(starting ? 'play' : 'check', 19);
+  form.querySelector('[data-submit-label]').textContent = id ? 'Salva modifiche' : starting ? 'Avvia timer' :
+    { sleep: 'Salva sonno', feed: 'Salva pasto', diaper: 'Salva cambio' }[type];
+  for (const preset of form.querySelectorAll('[data-ml]')) {
+    preset.setAttribute('aria-pressed', Number(preset.dataset.ml) === amount.valueAsNumber);
+  }
+  form.querySelector('.form-error').hidden = true;
 }
 
 function profiles() {
@@ -360,9 +431,29 @@ async function saveBackup() {
 
 document.querySelector('#brand-icon').innerHTML = icon('moon', 21);
 profileButton.addEventListener('click', profiles);
-dialog.addEventListener('close', () => opener?.isConnected ? opener.focus() : null);
+dialog.addEventListener('close', () => {
+  if (dialog.open) return;
+  disposeClockFields?.();
+  disposeClockFields = undefined;
+  const type = opener?.dataset.type;
+  const id = opener?.dataset.id;
+  const replacement = (id && main.querySelector(`[data-action="edit"][data-id="${id}"]`)) ||
+    (type && main.querySelector(`.quick[data-type="${type}"], .history-add [data-type="${type}"]`));
+  (opener?.isConnected ? opener : replacement || tabs.querySelector('[aria-current]'))?.focus({ preventScroll: true });
+});
 dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-window.addEventListener('hashchange', () => { day = dateKey(); filter = 'all'; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  day = dateKey();
+  filter = 'all';
+  const update = () => {
+    render();
+    window.scrollTo(0, 0);
+    main.querySelector('h1')?.focus({ preventScroll: true });
+  };
+  if (!document.startViewTransition || reduceMotion.matches) return update();
+  viewTransition?.skipTransition();
+  viewTransition = document.startViewTransition(update);
+});
 window.addEventListener('storage', event => {
   if (event.key !== key && event.key !== null) return;
   try {
@@ -384,12 +475,20 @@ document.addEventListener('click', event => {
   switch (action) {
     case 'new': editor(type); break;
     case 'edit': if (entry) editor(entry.type, entry); break;
+    case 'amount': {
+      trigger.form.elements.amount.value = trigger.dataset.ml;
+      syncEditor();
+      break;
+    }
     case 'stop':
       if (commit(next => {
         const target = next.events.find(e => e.id === id && isRunning(e));
         if (!target) throw new Error('Questo timer è già terminato.');
         target.end = Date.now();
-      })) notify(entry.type === 'sleep' ? 'Risveglio registrato.' : 'Poppata registrata.');
+      })) {
+        main.querySelector(`.quick[data-type="${type}"]`)?.focus({ preventScroll: true });
+        notify(type === 'sleep' ? 'Risveglio registrato.' : 'Poppata registrata.');
+      }
       break;
     case 'day':
       day = shiftDay(day, Number(step)); render();
@@ -421,7 +520,11 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('input', event => {
-  if (event.target.matches('#event-form [name="detail"], #event-form [name="end"]')) syncEditor();
+  if (event.target.matches('#event-form [name="detail"], #event-form [name="mode"], #event-form [name="amount"]')) {
+    syncEditor();
+  } else if (event.target.closest('#event-form')) {
+    dialog.querySelector('.form-error').hidden = true;
+  }
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'history-date' && event.target.value && event.target.validity.valid) {
@@ -467,13 +570,20 @@ document.addEventListener('submit', event => {
   const type = form.dataset.type;
   const previous = data.events.find(e => e.id === form.dataset.id);
   if (form.dataset.id && !previous) return notify('Questa attività è stata rimossa.');
-  const start = previous && localInput(previous.start) === values.get('start') ? previous.start : +new Date(values.get('start'));
-  const detail = values.get('detail');
-  const end = !values.get('end') ? null : previous?.end != null && localInput(previous.end) === values.get('end') ?
-    previous.end : +new Date(values.get('end'));
+  const now = Date.now();
+  const startValue = values.has('startTime') ? readClockDateTime(values.get('startDate'), values.get('startTime')) : null;
+  const endValue = values.get('endTime') ? readClockDateTime(values.get('endDate'), values.get('endTime')) : null;
   const error = form.querySelector('.form-error');
   error.hidden = true;
-  if (!Number.isFinite(start) || start > Date.now() || end !== null && (!Number.isFinite(end) || end < start || end > Date.now())) {
+  if (values.has('startTime') && !startValue || values.get('endTime') && !endValue) {
+    error.textContent = 'Inserisci una data valida (GG/MM/AAAA) e un orario da 00:00 a 23:59.';
+    error.hidden = false;
+    return;
+  }
+  const start = !startValue ? now : previous && localInput(previous.start) === startValue ? previous.start : +new Date(startValue);
+  const detail = values.get('detail');
+  const end = !endValue ? null : previous?.end != null && localInput(previous.end) === endValue ? previous.end : +new Date(endValue);
+  if (!Number.isFinite(start) || start > now || end !== null && (!Number.isFinite(end) || end < start || end > now)) {
     error.textContent = 'Scegli orari passati e una fine successiva o uguale all’inizio.';
     error.hidden = false;
     return;
@@ -483,17 +593,29 @@ document.addEventListener('submit', event => {
   if (commit(next => {
     if (previous && !next.events.some(e => e.id === previous.id)) throw new Error('Questa attività è stata rimossa.');
     next.events = [...next.events.filter(e => e.id !== record.id), record];
-  })) { dialog.close(); notify(isRunning(record) ? 'Timer avviato.' : 'Attività salvata.'); }
+  })) { dialog.close(); notify(previous ? 'Modifiche salvate.' : isRunning(record) ? 'Timer avviato.' : savedMessages[type]); }
 });
 
 render();
 if (supportsFolder) void loadFolder();
-let lastMinute = Math.floor(Date.now() / 60000);
+let currentDay = dateKey();
+let lastMinute;
 setInterval(() => {
-  const minute = Math.floor(Date.now() / 60000);
-  if (minute !== lastMinute && !dialog.open && !main.contains(document.activeElement) && !document.hidden) {
-    lastMinute = minute;
-    if (route() === 'oggi') render();
+  if (document.hidden || route() !== 'oggi') return;
+  for (const clock of main.querySelectorAll('[data-timer]')) {
+    const value = timer(Number(clock.dataset.timer));
+    if (clock.textContent !== value) clock.textContent = value;
   }
-}, 10000);
+  const todayKey = dateKey();
+  if (todayKey !== currentDay && !dialog.open && !main.contains(document.activeElement)) {
+    currentDay = todayKey;
+    render();
+  }
+  const minute = Math.floor(Date.now() / 60000);
+  if (minute !== lastMinute) {
+    lastMinute = minute;
+    const total = main.querySelector('[data-sleep-total]');
+    if (total) total.textContent = duration(sleepMinutes(events(), todayKey));
+  }
+}, 1000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

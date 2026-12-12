@@ -14,6 +14,13 @@ const paths = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   spark: '<path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  play: '<path d="m8 5 12 7-12 7V5Z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  drop: '<path d="M12 3c3 4 6 7 6 11a6 6 0 1 1-12 0c0-4 3-7 6-11Z"/>',
+  mixed: '<path d="M9 4c2.5 3.5 5 6 5 9a5 5 0 1 1-10 0c0-3 2.5-5.5 5-9Zm9 5v8m-4-4h8"/>',
+  solid: '<path d="M4 13h16a8 8 0 0 1-16 0Zm7 7h2m1-7 4-8"/>',
+  note: '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 8h6m-6 4h6m-6 4h3"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   upload: '<path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',
 };
