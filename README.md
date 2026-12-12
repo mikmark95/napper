@@ -13,7 +13,11 @@ Ninna è un diario open source per registrare il sonno, i pasti e i cambi pannol
 
 ## Dati e stime
 
-Il browser salva i dati localmente. Il sito pubblico ospita il codice dell’applicazione. Per conservare i dati prima di svuotare il browser o per trasferirli su un altro dispositivo, apri **Impostazioni → Salva copia**. Scegli una destinazione dal menu di condivisione del dispositivo, se disponibile. Negli altri browser il backup viene scaricato come file JSON. **Importa backup** accetta sia il file JSON sia la copia con estensione TXT, che contiene gli stessi dati. L’importazione sostituisce i dati locali dopo conferma. Il trasferimento tra dispositivi è manuale tramite backup.
+Il browser salva il diario localmente. Il sito pubblico ospita il codice dell’applicazione.
+
+Su Chrome per Android e sui browser desktop compatibili, apri **Impostazioni → Sincronizza cartella** e autorizza una cartella dedicata nei documenti. Ninna aggiorna il file `ninna-diario.json` dopo ogni modifica, anche offline, mentre l’app è aperta e il permesso è attivo. Dopo aver cancellato i dati del browser, apri di nuovo **Sincronizza cartella** e seleziona la stessa cartella. Ninna cerca la copia valida più recente, comprese le esportazioni manuali di Ninna. Se serve, **Scegli cartella** permette di cambiare cartella o ricollegarla. Il browser memorizza il riferimento alla cartella in IndexedDB. Il diario nella cartella rimane un normale file JSON.
+
+Su iPhone e sui browser privi di accesso in scrittura alle cartelle, usa **Impostazioni → Salva copia** per esportare il file. **Importa backup** accetta sia le copie JSON sia quelle TXT. Se il ripristino sostituisce un diario locale esistente, Ninna chiede conferma.
 
 Le stime usano la mediana di almeno tre intervalli validi fra le attività registrate nei 14 giorni precedenti, fino a 12 intervalli. Per il sonno, l’intervallo parte dall’ultimo risveglio. Per pasti e cambi, parte dall’inizio dell’ultima registrazione. Sono stime descrittive per organizzare il diario.
 

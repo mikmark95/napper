@@ -1,5 +1,6 @@
 import { options, labels, version, dateKey, shiftDay, localInput, validate, isNursing, isRunning, byDay, sleepMinutes, predict } from './model.mjs';
 import { icon } from './icons.mjs';
+import { backupTime, folderPreference, newestBackup, supportsFolder, writeBackup } from './folder.mjs';
 
 const key = 'ninna.diary.v1';
 const main = document.querySelector('#main');
@@ -22,6 +23,11 @@ const initial = () => ({ version, active: 'bebe', profiles: [{ id: 'bebe', name:
 
 let data = initial();
 let storageError = false;
+let folder = null;
+let folderBlocked = false;
+let folderQueue = Promise.resolve();
+let folderSyncPending = false;
+let folderStatus = '';
 try {
   const saved = localStorage.getItem(key);
   if (saved !== null) data = validate(JSON.parse(saved));
@@ -45,17 +51,20 @@ function notify(message) {
   notice = setTimeout(() => { toast.hidden = true; }, 5000);
 }
 
-function commit(update, recover = false) {
+function commit(update, recover = false, restoredAt = null) {
   try {
     if (storageError && !recover) throw new Error('Apri Impostazioni e ripristina un backup valido per riprendere a salvare.');
     const stored = localStorage.getItem(key);
     const latest = stored && !recover ? validate(JSON.parse(stored)) : data;
     const next = structuredClone(latest);
     update(next);
+    const before = backupTime(latest);
+    next.updatedAt = restoredAt ?? Math.max(Date.now(), before + 1);
     validate(next);
     localStorage.setItem(key, JSON.stringify(next));
     data = next;
     storageError = false;
+    if (restoredAt === null && folder && !folderBlocked) scheduleBackup(next, before);
     render();
     return true;
   } catch (error) {
@@ -147,7 +156,10 @@ function settings() {
   return `<section class="intro"><h1>Impostazioni</h1></section>
     <section class="card settings-card"><h2>Profili</h2><p>Ogni bebè ha il proprio diario.</p>${button('Gestisci profili', 'profiles')}</section>
     <section class="card settings-card"><h2>Dati e backup</h2><p>Il diario si salva automaticamente in questo browser. Salva una copia in File o nel tuo spazio cloud per conservarla o trasferirla.</p><div class="settings-actions">
-    ${button(icon('download', 18) + 'Salva copia', 'backup', '', 'primary')}${button(icon('upload', 18) + 'Importa backup', 'import')}${button(icon('download', 18) + 'Esporta CSV', 'export')}</div></section>
+    ${supportsFolder ? button(icon('download', 18) + 'Sincronizza cartella', 'sync-folder', '', 'primary') + button('Scegli cartella', 'choose-folder') : ''}
+    ${button(icon('download', 18) + 'Salva copia', 'backup')}${button(icon('upload', 18) + 'Importa backup', 'import')}${button(icon('download', 18) + 'Esporta CSV', 'export')}</div>
+    ${supportsFolder ? '<p id="folder-status" role="status">' + escape(folderStatus || 'Collega una cartella per aggiornare un file JSON a ogni modifica.') + '</p>' : ''}
+    </section>
     <section class="card settings-card"><h2>Installa Ninna</h2><p>Su iPhone, apri il menu Condividi di Safari e scegli «Aggiungi alla schermata Home». Su Android, apri il menu del browser e scegli «Installa app» o «Aggiungi a schermata Home».</p></section>
     <a class="source" href="https://github.com/mikmark95/napper">Codice sorgente su GitHub ${icon('right', 15)}</a>`;
 }
@@ -227,6 +239,106 @@ function download(file) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+function setFolderStatus(message) {
+  folderStatus = message;
+  const status = document.querySelector('#folder-status');
+  if (status) status.textContent = message;
+}
+
+function queueFolder(task) {
+  const run = () => navigator.locks?.request('ninna-folder-backup', task) ?? task();
+  folderQueue = folderQueue.then(run).catch(error => {
+    folderBlocked = true;
+    const message = error.name === 'NotAllowedError'
+      ? 'Autorizza di nuovo la cartella con Sincronizza cartella.'
+      : 'Copia automatica sospesa. ' + (error instanceof DOMException ? 'Controlla la cartella e riprova.' : error.message);
+    setFolderStatus(message);
+    notify(message);
+  });
+  return folderQueue;
+}
+
+function scheduleBackup(snapshot, before) {
+  const target = folder;
+  void queueFolder(async () => {
+    if (folderBlocked || folder !== target) return;
+    if (await target.queryPermission({ mode: 'readwrite' }) !== 'granted') {
+      throw new DOMException('Permesso scaduto', 'NotAllowedError');
+    }
+    const latest = await newestBackup(target);
+    if (latest && JSON.stringify(latest.data) === JSON.stringify(snapshot)) return;
+    if (latest && latest.timestamp > before) {
+      throw new Error('Nella cartella c’è una copia più recente. Usa Sincronizza cartella.');
+    }
+    await writeBackup(target, snapshot);
+    setFolderStatus('Copia aggiornata nella cartella «' + target.name + '».');
+  });
+}
+
+async function syncFolder(choose = false) {
+  if (folderSyncPending) return;
+  folderSyncPending = true;
+  try {
+    const mode = { mode: 'readwrite' };
+    let target = choose ? null : folder;
+    if (!target || await target.requestPermission(mode) !== 'granted') {
+      target = await window.showDirectoryPicker({ ...mode, id: 'ninna-backup', startIn: 'documents' });
+    }
+    await queueFolder(async () => {
+      const latest = await newestBackup(target);
+      const raw = localStorage.getItem(key);
+      const local = raw && !storageError ? validate(JSON.parse(raw)) : null;
+      const restore = latest && (!local || latest.timestamp >= backupTime(local));
+      let syncedAt;
+      if (restore) {
+        const { updatedAt: ignored, ...copy } = latest.data;
+        const { updatedAt, ...current } = local ?? {};
+        if (local && JSON.stringify(copy) !== JSON.stringify(current) &&
+            !confirm('Caricare la copia più recente della cartella e sostituire il diario in questo browser?')) return;
+        if (!commit(next => Object.assign(next, copy), true, latest.timestamp)) return;
+        syncedAt = latest.timestamp;
+      } else {
+        if (storageError) throw new Error('Seleziona una cartella che contiene una copia valida.');
+        if (!local || !backupTime(local)) {
+          if (!commit(() => {}, false, Date.now())) return;
+        }
+        const snapshot = backupTime(local) ? local : data;
+        await writeBackup(target, snapshot);
+        syncedAt = backupTime(snapshot);
+      }
+      folder = target;
+      folderBlocked = false;
+      await folderPreference(target);
+      const message = restore ? 'Diario recuperato dalla cartella.' : 'Cartella sincronizzata.';
+      setFolderStatus(message + ' Le modifiche successive vengono copiate automaticamente.');
+      notify(message);
+      if (backupTime(data) > syncedAt) scheduleBackup(data, syncedAt);
+    });
+  } catch (error) {
+    if (error.name !== 'AbortError') notify('Impossibile aprire la cartella di backup. Riprova.');
+  } finally {
+    folderSyncPending = false;
+  }
+}
+
+async function loadFolder() {
+  try {
+    const saved = await folderPreference();
+    if (!saved || folderSyncPending || folder) return;
+    folder = saved;
+    if (await saved.queryPermission({ mode: 'readwrite' }) !== 'granted') {
+      folderBlocked = true;
+      setFolderStatus('Autorizza di nuovo la cartella con Sincronizza cartella.');
+    } else {
+      setFolderStatus('Copia automatica attiva nella cartella «' + saved.name + '».');
+      const current = backupTime(data);
+      if (!storageError && current) scheduleBackup(data, current);
+    }
+  } catch {
+    setFolderStatus('Apri Sincronizza cartella per collegare una cartella.');
+  }
+}
+
 async function saveBackup() {
   const body = JSON.stringify(data, null, 2);
   const name = 'ninna-' + dateKey();
@@ -298,6 +410,8 @@ document.addEventListener('click', event => {
       if (storageError) notify('I dati salvati non sono accessibili.');
       else exportCsv();
       break;
+    case 'sync-folder': void syncFolder(); break;
+    case 'choose-folder': void syncFolder(true); break;
     case 'backup':
       if (storageError) notify('I dati salvati non sono accessibili.');
       else void saveBackup();
@@ -373,6 +487,7 @@ document.addEventListener('submit', event => {
 });
 
 render();
+if (supportsFolder) void loadFolder();
 let lastMinute = Math.floor(Date.now() / 60000);
 setInterval(() => {
   const minute = Math.floor(Date.now() / 60000);
