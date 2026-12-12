@@ -1,5 +1,7 @@
 # Ninna
 
+**[Apri Ninna su GitHub Pages](https://mikmark95.github.io/napper/)**
+
 Ninna è un diario open source per registrare il sonno, i pasti e i cambi pannolino dei neonati. È pensato per il telefono e si può installare dalla schermata Home.
 
 - **Sonno** con timer di addormentamento e risveglio, distinzione tra sonnellino e notte e conteggio delle sessioni a cavallo della mezzanotte.
